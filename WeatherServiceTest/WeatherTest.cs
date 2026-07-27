@@ -1,4 +1,5 @@
 using AutoMapper;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
 using WeatherServiceApi.Mappers;
@@ -29,7 +30,7 @@ namespace WeatherServiceTest
 
             var mapper = config.CreateMapper();
 
-            _sut = new WeatherService(_meteoClientMock.Object, _repositoryMock.Object, mapper);
+            _sut = new WeatherService(_meteoClientMock.Object, _repositoryMock.Object, mapper, NullLogger<WeatherService>.Instance);
         }
 
         [Fact]
@@ -136,6 +137,54 @@ namespace WeatherServiceTest
             // Act & Assert: the database failure must propagate to the caller
             await Assert.ThrowsAsync<WeatherDatabaseException>(
                 () => _sut.GetWeatherByCoordinates(19.43, -99.13));
+        }
+
+        [Fact]
+        public async Task GetWeatherByCoordinates_WhenSaveConflicts_ReturnsWinningRecord()
+        {
+            // Arrange: no cache initially found
+            _repositoryMock
+                .SetupSequence(r => r.FindByCoordinates(It.IsAny<double>(), It.IsAny<double>(), It.IsAny<DateTime>()))
+                .ReturnsAsync((WeatherRecordModel?)null)   // first check: no cache
+                .ReturnsAsync(new WeatherRecordModel       // second check (after conflict): winning record exists
+                {
+                    Latitude = 19.43,
+                    Longitude = -99.13,
+                    Timezone = "America/Mexico_City",
+                    Temperature = 25,
+                    TemperatureUnit = "°C",
+                    WindSpeed = 5,
+                    WindSpeedUnit = "km/h",
+                    WindDirection = 90,
+                    WindDirectionUnit = "°",
+                    SunriseUtc = DateTime.UtcNow,
+                    QueryBlockUtc = DateTime.UtcNow,
+                    RetrievedAtUtc = DateTime.UtcNow
+                });
+
+            var forecast = new OpenMeteoForecastResult
+            {
+                Latitude = 19.43,
+                Longitude = -99.13,
+                Timezone = "America/Mexico_City",
+                Current = new OpenMeteoCurrent { Temperature2m = 22, WindSpeed10m = 8, WindDirection10m = 90 },
+                CurrentUnits = new OpenMeteoCurrentUnits { Temperature2m = "°C", WindSpeed10m = "km/h", WindDirection10m = "°" },
+                Daily = new OpenMeteoDaily { Sunrise = new[] { new DateTime(2026, 7, 26, 6, 10, 0) } }
+            };
+
+            _meteoClientMock
+                .Setup(c => c.GetForecastAsync(19.43, -99.13))
+                .ReturnsAsync(forecast);
+
+            _repositoryMock
+                .Setup(r => r.Save(It.IsAny<WeatherRecordModel>()))
+                .ThrowsAsync(new DuplicateWeatherRecordException("Duplicate.", new Exception()));
+
+            // Act
+            var result = await _sut.GetWeatherByCoordinates(19.43, -99.13);
+
+            // Assert: the caller gets the winning record's data (25)
+            Assert.Equal(25, result.Temperature);
         }
     }
 }
