@@ -22,7 +22,6 @@ namespace WeatherServiceTest
             _meteoClientMock = new Mock<IOpenMeteoClient>();
             _repositoryMock = new Mock<IWeatherRecordRepository>();
 
-            // Real AutoMapper instance so we validate the actual mapping logic, not a mock
             var config = new MapperConfiguration(cfg =>
             {
                 cfg.AddProfile<WeatherAutoMapperProfile>();
@@ -36,7 +35,6 @@ namespace WeatherServiceTest
         [Fact]
         public async Task GetWeatherByCoordinates_WhenCacheExists_DoesNotCallExternalApi()
         {
-            // Arrange: simulate an existing cached record for these coordinates
             var cachedRecord = new WeatherRecordModel
             {
                 Latitude = 19.43,
@@ -57,10 +55,8 @@ namespace WeatherServiceTest
                 .Setup(r => r.FindByCoordinates(19.43, -99.13, It.IsAny<DateTime>()))
                 .ReturnsAsync(cachedRecord);
 
-            // Act
             var result = await _sut.GetWeatherByCoordinates(19.43, -99.13);
 
-            // Assert: result comes from cache, external API must never be called
             Assert.Equal(20, result.Temperature);
             _meteoClientMock.Verify(c => c.GetForecastAsync(It.IsAny<double>(), It.IsAny<double>()), Times.Never);
         }
@@ -68,7 +64,6 @@ namespace WeatherServiceTest
         [Fact]
         public async Task GetWeatherByCoordinates_WhenNoCache_CallsExternalApiAndSaves()
         {
-            // Arrange: no cached record exists, forcing a call to the external API
             _repositoryMock
                 .Setup(r => r.FindByCoordinates(It.IsAny<double>(), It.IsAny<double>(), It.IsAny<DateTime>()))
                 .ReturnsAsync((WeatherRecordModel?)null);
@@ -87,10 +82,8 @@ namespace WeatherServiceTest
                 .Setup(c => c.GetForecastAsync(19.43, -99.13))
                 .ReturnsAsync(forecast);
 
-            // Act
             var result = await _sut.GetWeatherByCoordinates(19.43, -99.13);
 
-            // Assert: result reflects the fetched forecast, and the new record was saved
             Assert.Equal(22, result.Temperature);
             _repositoryMock.Verify(r => r.Save(It.IsAny<WeatherRecordModel>()), Times.Once);
         }
@@ -98,12 +91,10 @@ namespace WeatherServiceTest
         [Fact]
         public async Task GetWatherByCity_WhenCityNotFound_ThrowsException()
         {
-            // Arrange: geocoding fails to resolve the given city name
             _meteoClientMock
                 .Setup(c => c.GetCoordinatesByCityAsync("CiudadInventada"))
                 .ThrowsAsync(new CityNotFoundException("CiudadInventada"));
 
-            // Act & Assert: the exception must propagate to the caller
             await Assert.ThrowsAsync<CityNotFoundException>(
                 () => _sut.GetWatherByCity("CiudadInventada"));
         }
@@ -111,7 +102,6 @@ namespace WeatherServiceTest
         [Fact]
         public async Task GetWeatherByCoordinates_WhenSaveFails_ThrowsWeatherDatabaseException()
         {
-            // Arrange: no cached record exists, forcing a save after fetching the forecast
             _repositoryMock
                 .Setup(r => r.FindByCoordinates(It.IsAny<double>(), It.IsAny<double>(), It.IsAny<DateTime>()))
                 .ReturnsAsync((WeatherRecordModel?)null);
@@ -134,7 +124,6 @@ namespace WeatherServiceTest
                 .Setup(r => r.Save(It.IsAny<WeatherRecordModel>()))
                 .ThrowsAsync(new WeatherDatabaseException("Failed to save weather record to the database.", new Exception()));
 
-            // Act & Assert: the database failure must propagate to the caller
             await Assert.ThrowsAsync<WeatherDatabaseException>(
                 () => _sut.GetWeatherByCoordinates(19.43, -99.13));
         }
@@ -142,11 +131,10 @@ namespace WeatherServiceTest
         [Fact]
         public async Task GetWeatherByCoordinates_WhenSaveConflicts_ReturnsWinningRecord()
         {
-            // Arrange: no cache initially found
             _repositoryMock
                 .SetupSequence(r => r.FindByCoordinates(It.IsAny<double>(), It.IsAny<double>(), It.IsAny<DateTime>()))
-                .ReturnsAsync((WeatherRecordModel?)null)   // first check: no cache
-                .ReturnsAsync(new WeatherRecordModel       // second check (after conflict): winning record exists
+                .ReturnsAsync((WeatherRecordModel?)null)
+                .ReturnsAsync(new WeatherRecordModel
                 {
                     Latitude = 19.43,
                     Longitude = -99.13,
@@ -180,10 +168,8 @@ namespace WeatherServiceTest
                 .Setup(r => r.Save(It.IsAny<WeatherRecordModel>()))
                 .ThrowsAsync(new DuplicateWeatherRecordException("Duplicate.", new Exception()));
 
-            // Act
             var result = await _sut.GetWeatherByCoordinates(19.43, -99.13);
 
-            // Assert: the caller gets the winning record's data (25)
             Assert.Equal(25, result.Temperature);
         }
     }
