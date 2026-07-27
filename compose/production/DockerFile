@@ -1,0 +1,20 @@
+# ---- Build stage ----
+FROM mcr.microsoft.com/dotnet/sdk:6.0 AS build
+WORKDIR /src
+
+COPY WeatherServiceApi/WeatherServiceApi.csproj WeatherServiceApi/
+RUN dotnet restore WeatherServiceApi/WeatherServiceApi.csproj
+
+COPY WeatherServiceApi/ WeatherServiceApi/
+WORKDIR /src/WeatherServiceApi
+RUN dotnet publish -c Release -o /app/publish --no-restore
+
+# ---- Runtime stage ----
+FROM mcr.microsoft.com/dotnet/aspnet:6.0 AS runtime
+WORKDIR /app
+COPY --from=build /app/publish .
+
+EXPOSE 80
+ENV ASPNETCORE_URLS=http://+:80
+
+ENTRYPOINT ["dotnet", "WeatherServiceApi.dll"]
