@@ -11,12 +11,14 @@ namespace WeatherServiceApi.Modules.Weather.Services
         private readonly HttpClient _httpClient;
         private readonly string _forecastBaseUrl;
         private readonly string _geocodingBaseUrl;
+        private readonly ILogger<OpenMeteoClient> _logger;
 
-        public OpenMeteoClient(HttpClient httpClient, IConfiguration configuration)
+        public OpenMeteoClient(HttpClient httpClient, IConfiguration configuration, ILogger<OpenMeteoClient> logger)
         {
             _httpClient = httpClient;
             _forecastBaseUrl = configuration["OpenMeteoSettings:ForecastBaseUrl"]!;
             _geocodingBaseUrl = configuration["OpenMeteoSettings:GeocodingBaseUrl"]!;
+            _logger = logger;
         }
 
         public async Task<OpenMeteoForecastResult> GetForecastAsync(double latitude, double longitude)
@@ -66,11 +68,15 @@ namespace WeatherServiceApi.Modules.Weather.Services
             }
             catch (HttpRequestException ex)
             {
+                _logger.LogError(ex, "Failed to reach Open-Meteo {Context} service at {Url}", context, url);
                 throw new ExternalServiceException($"Failed to reach Open-Meteo {context} service.", ex);
             }
 
             if (!response.IsSuccessStatusCode)
             {
+                _logger.LogError(
+                    "Open-Meteo {Context} service returned status code {StatusCode} for {Url}",
+                    context, (int)response.StatusCode, url);
                 throw new ExternalServiceException(
                     $"Open-Meteo {context} service returned an error. Status code: {(int)response.StatusCode}.");
             }
@@ -84,6 +90,7 @@ namespace WeatherServiceApi.Modules.Weather.Services
             }
             catch (JsonException ex)
             {
+                _logger.LogError(ex, "Failed to parse Open-Meteo {Context} response from {Url}", context, url);
                 throw new ExternalServiceException($"Failed to parse Open-Meteo {context} response.", ex);
             }
         }

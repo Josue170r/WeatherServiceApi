@@ -1,3 +1,4 @@
+using FluentValidation;
 using MongoDB.Driver;
 using WeatherServiceApi.Context;
 using WeatherServiceApi.Exceptions;
@@ -10,6 +11,9 @@ var builder = WebApplication.CreateBuilder(args);
 // Add services to the container.
 builder.Services.AddScoped<IWeatherRecordRepository, WeatherRecordRepository>();
 builder.Services.AddScoped<IWeatherService, WeatherService>();
+
+// Validation
+builder.Services.AddValidatorsFromAssemblyContaining<Program>();
 
 // MongoDB
 string mongoConnectionString = builder.Configuration["MongoSettings:ConnectionString"]!;
@@ -28,7 +32,13 @@ builder.Services.AddAutoMapper(cfg =>
     cfg.AddProfile<WeatherAutoMapperProfile>();
 });
 
-builder.Services.AddControllers();
+builder.Services.AddControllers(options =>
+{
+    // Validation is handled explicitly via FluentValidation in the controllers, so the
+    // implicit ModelState "required" check for non-nullable reference types is disabled
+    // to keep a single, consistent error response shape.
+    options.SuppressImplicitRequiredAttributeForNonNullableReferenceTypes = true;
+});
 // Learn more about configuring Swagger/OpenAPI at https://aka.ms/aspnetcore/swashbuckle
 builder.Services.AddEndpointsApiExplorer();
 builder.Services.AddSwaggerGen();
