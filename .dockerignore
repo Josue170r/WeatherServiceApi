@@ -1,0 +1,11 @@
+**/bin/
+**/obj/
+**/.vs/
+**/.vscode/
+**/*.user
+.git/
+.gitignore
+README.md
+docker-compose.local.yml
+docker-compose.prod.yml
+compose/

@@ -20,6 +20,7 @@ The first request for a given location triggers a call to Open-Meteo; subsequent
 | Framework | .NET 6 |
 | Database | MongoDB (official `MongoDB.Driver`) |
 | Object Mapping | AutoMapper |
+| Validation | FluentValidation |
 | API Documentation | Swagger / OpenAPI |
 | External Weather Data | [Open-Meteo](https://open-meteo.com/en/docs) (Forecast + Geocoding APIs) |
 | Testing | xUnit + Moq |
@@ -39,14 +40,15 @@ WeatherServiceApi/
 │   │       ├── Exceptions/         # Domain-specific exceptions
 │   │       ├── Models/             # WeatherRecordModel (MongoDB document)
 │   │       ├── Repositories/       # IWeatherRecordRepository + implementation
-│   │       └── Services/           # WeatherService, OpenMeteoClient
+│   │       ├── Services/           # WeatherService, OpenMeteoClient
+│   │       └── Validators/         # FluentValidation validators
 │   ├── Repositories/                # Generic IRepository<T>
 │   ├── Program.cs
 │   ├── appsettings.json
 │   └── appsettings.Development.json # Not committed — contains local secrets
 ├── WeatherServiceTest/               # xUnit test project
-├── docker-compose.local.yml          # MongoDB + Mongo Express
-├── .env.example
+├── docker-compose.local.yml          # MongoDB for local development
+├── docker-compose.prod.yml           # API + MongoDB, containerized
 └── WeatherServiceApi.slnx
 ```
 
@@ -57,9 +59,9 @@ WeatherServiceApi/
 
 ## Getting Started
 
-### 1. Configure environment variables for MongoDB
+### 1. Create a `.env` file
 
-Copy `.env.example` to `.env` in the repository root and adjust the values if needed:
+Create a `.env` file in the repository root with the following structure:
 
 ```
 MONGO_INITDB_ROOT_USERNAME=admin
@@ -74,8 +76,7 @@ MONGO_PORT=27017
 docker compose -f docker-compose.local.yml up -d
 ```
 
-This starts:
-- **MongoDB** on `localhost:27017`
+This starts **MongoDB** on `localhost:27017`.
 
 ### 3. Configure the API's connection string
 
@@ -86,7 +87,7 @@ Create `WeatherServiceApi/appsettings.Development.json` (not committed to source
   "MongoSettings": {
     "ConnectionString": "mongodb://admin:your-password@localhost:27017/WeatherServiceDb?authSource=admin",
     "DatabaseName": "WeatherServiceDb"
-  },
+  }
 }
 ```
 
@@ -105,6 +106,25 @@ Now listening on: http://localhost:5005
 ```
 
 Swagger UI is available at `/swagger` when running in the `Development` environment.
+
+## Running in Production Mode (Docker)
+
+`docker-compose.prod.yml` builds and runs the API together with MongoDB, both containerized. Configuration is injected via the same `.env` file (extend it with the API's own settings):
+
+```
+MONGO_INITDB_ROOT_USERNAME=admin
+MONGO_INITDB_ROOT_PASSWORD=your-password
+MONGO_INITDB_DATABASE=WeatherServiceDb
+MONGO_PORT=27017
+
+ASPNETCORE_ENVIRONMENT=Production
+MongoSettings__ConnectionString=mongodb://admin:your-password@mongo:27017/WeatherServiceDb?authSource=admin
+MongoSettings__DatabaseName=WeatherServiceDb
+```
+
+```bash
+docker compose -f docker-compose.prod.yml up -d --build
+```
 
 ## API Endpoints
 
@@ -152,8 +172,12 @@ GET /api/weather/city?city=Paris
 
 - All timestamps are stored in **UTC** in MongoDB.
 - Requests are cached using a **15-minute time block** as part of the cache key (`latitude`, `longitude`, `queryBlockUtc`), matching the resolution at which Open-Meteo's `current` weather data itself updates.
-- A unique index on `(latitude, longitude, queryBlockUtc)` prevents duplicate cache entries and guards against race conditions when concurrent requests hit the same uncached location.
+- A unique index on `(latitude, longitude, queryBlockUtc)` prevents duplicate cache entries and guards against race conditions when concurrent requests hit the same uncached location — if two requests try to cache the same location/block simultaneously, the losing request transparently reads back the record persisted by the winner instead of failing.
 - The `sunrise` field is converted back to the location's local time (using the timezone resolved by Open-Meteo) only at the point of returning the response — internal storage always remains UTC.
+
+## Validation
+
+Query parameters are validated with FluentValidation before reaching the service layer. Invalid requests (e.g., out-of-range coordinates, empty city name) return a `400 Bad Request` with a descriptive message.
 
 ## Running Tests
 
@@ -167,14 +191,15 @@ Tests cover the core `WeatherService` behavior:
 - Calls Open-Meteo and persists a new record when no cache entry is found.
 - Propagates domain exceptions (e.g., city not found) to the caller.
 - Propagates database exceptions when persisting a new record fails.
+- Returns the winning record when a concurrent request already cached the same location/time block.
 
 ## Error Handling
 
-The API uses a centralized exception handler (`UseCustomExceptionHandler`) that maps domain exceptions to appropriate HTTP status codes:
+The API uses a centralized exception handler (`UseCustomExceptionHandler`) that maps domain and validation exceptions to appropriate HTTP status codes, and logs unhandled (500-level) errors separately from expected business errors.
 
 ```json
 {
   "message": "Descriptive error message",
   "statusCode": 400
-}
+} 
 ```
